@@ -1,10 +1,19 @@
 import datetime
 import json
 import os
+import socket
 import sys
+import time
 from os import path
 import subprocess
 import requests
+
+# 本机 IPv6 出口到部分 CDN 边缘会在 TLS 握手阶段被重置，
+# 而 requests 不会在 TLS 失败后回退到下一个地址，这里强制只解析 IPv4
+_originGetAddrInfo = socket.getaddrinfo
+def _getAddrInfoIPv4(host, port, family=0, type=0, proto=0, flags=0):
+	return _originGetAddrInfo(host, port, socket.AF_INET, type, proto, flags)
+socket.getaddrinfo = _getAddrInfoIPv4
 
 ERROR = "error"
 NOT_FOUND = "not_found"
@@ -47,14 +56,23 @@ class HttpControl:
 
 	@staticmethod
 	def getBaseInfoFromTarkovAPI_V2(path, headers):
-		resp = requests.get(path, headers=headers, timeout=(10, 60))
-		resp.encoding = 'utf-8'
-		if resp.status_code != 200:
-			resp.close()
-			raise RuntimeError(f"HTTP {resp.status_code} from {path}")
-		content = resp.json()
-		resp.close()
-		return content
+		last_error = None
+		for attempt in range(3):
+			try:
+				resp = requests.get(path, headers=headers, timeout=(10, 60))
+				resp.encoding = 'utf-8'
+				if resp.status_code != 200:
+					resp.close()
+					raise RuntimeError(f"HTTP {resp.status_code} from {path}")
+				content = resp.json()
+				resp.close()
+				return content
+			except Exception as exc:
+				last_error = exc
+				time.sleep(attempt + 1)
+				pass
+			pass
+		raise last_error
 
 	pass
 
