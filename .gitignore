@@ -8,6 +8,7 @@ __pycache__/
 main.exe
 Build/
 _internal/
+res/base/itemsBaseInfo*.json
 # C extensions
 *.so
 

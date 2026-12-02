@@ -1,4 +1,4 @@
-import pathlib
+from concurrent.futures import ThreadPoolExecutor
 from method import FileControl
 from method import HttpControl
 from method import MGDate
@@ -13,6 +13,8 @@ import static_value
 #HTTP request value
 # HTTP_PATH = "https://api.tarkov.dev/graphql"
 HTTP_PATH = "https://json.tarkov.dev/regular/items"
+PVE_PATH = "https://json.tarkov.dev/pve/items"
+SEASON_PATH = "https://json.tarkov.dev/pvp-season/items"
 HEADERS = {
 	"Content-Type": "application/json",
 	"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0"
@@ -21,12 +23,19 @@ BODY = {
 	"query": "query{\n  items(lang:zh){\n    id\n    name\n    shortName\n    basePrice\n    avg24hPrice    \n    low24hPrice\n    high24hPrice\n  }\n}"
 }
 
-#path value
+FLAGS = ["pvp", "pve", "season"]
 
-# EXE_PATH = PathControl.locateGivenFolderNamePathNearby(PathControl.getParentsFolderPath(__file__, 2), "MGFleaMarket", [])
-EXE_PATH = PathControl.getNowFolderPath(str(pathlib.Path().absolute()))
+#path value
+EXE_PATH = PathControl.getAppRootPath()
 GIT_PWSH_PATH = EXE_PATH
 APP_ROOT_PATH = EXE_PATH
+
+_path = PathControl()
+_http = HttpControl()
+_file = FileControl()
+_date = MGDate()
+_git = GitControl()
+
 
 def priceCreat(base_info, itemJson):
 	pricesJson = {}
@@ -101,40 +110,71 @@ def debugPrint(message):
 	print(f"Debug --> {message}.\n")
 	pass
 
-if __name__ == "__main__":
 
-	_path = PathControl()
-	_http = HttpControl()
-	_file = FileControl()
-	_date = MGDate()
-	_git = GitControl()
+def process(flag, itemJson):
+	if flag == "pve":
+		url = PVE_PATH
+		PRICE = static_value.PRICE_PVE
+		ITEMS_BASE_INFO = static_value.ITEMS_BASE_INFO_PVE
+	elif flag == "season":
+		url = SEASON_PATH
+		PRICE = static_value.PRICE_SEASON
+		ITEMS_BASE_INFO = static_value.ITEMS_BASE_INFO_SEASON
+	else:
+		url = HTTP_PATH
+		PRICE = static_value.PRICE
+		ITEMS_BASE_INFO = static_value.ITEMS_BASE_INFO
+		pass
 
-	_git.gitPull(GIT_PWSH_PATH)
-	
-	# baseInfo = (_http.getBaseInfoFromTarkovAPI(HTTP_PATH,HEADERS,BODY))["data"]["items"]
-	baseInfo = (_http.getBaseInfoFromTarkovAPI_V2(HTTP_PATH,HEADERS))["data"]["items"]
-	if baseInfo:
-		debugPrint("baseInfo got")
-	# year,month,day = _date.get_Date()
+	baseInfo = (_http.getBaseInfoFromTarkovAPI_V2(url, HEADERS))["data"]["items"]
+	if not baseInfo:
+		raise RuntimeError(f"{flag}: empty baseInfo from {url}")
+	debugPrint("baseInfo got")
+
 	itemBaseInfo = {
-		"date":_date.get_Date(),
-		"items":baseInfo
+		"date": _date.get_Date(),
+		"items": baseInfo
 	}
 
-	ITEMS_BASE_INFO_PATH = _path.combineFolderPathWithRelativePath(APP_ROOT_PATH,static_value.ITEMS_BASE_INFO)
-	ITEMS_PATH = _path.combineFolderPathWithRelativePath(APP_ROOT_PATH,static_value.ITEMS)
-	PRICE_PATH = _path.combineFolderPathWithRelativePath(APP_ROOT_PATH,static_value.PRICE)
+	ITEMS_BASE_INFO_PATH = _path.combineFolderPathWithRelativePath(APP_ROOT_PATH, ITEMS_BASE_INFO)
+	PRICE_PATH = _path.combineFolderPathWithRelativePath(APP_ROOT_PATH, PRICE)
 
-	_file.saveJsonFileByAbsolutePath(ITEMS_BASE_INFO_PATH,itemBaseInfo)
-	priceJson = priceCreat(baseInfo,_file.getJsonFileByAbsolutePath(ITEMS_PATH))
-	priceJson = priceJsonRebuild(priceJson,_date.get_Date())
+	_file.saveJsonFileByAbsolutePath(ITEMS_BASE_INFO_PATH, itemBaseInfo)
+
+	priceJson = priceCreat(baseInfo, itemJson)
+	priceJson = priceJsonRebuild(priceJson, _date.get_Date())
 
 	if priceJson:
 		debugPrint("priceJson got")
-	_file.saveJsonFileByAbsolutePath(PRICE_PATH,priceJson)
-	_git.gitRefresh(GIT_PWSH_PATH, message=f"{_date.get_Date()} update")
-	debugPrint("end")
-
+	_file.saveJsonFileByAbsolutePath(PRICE_PATH, priceJson)
 	pass
 
+if __name__ == "__main__":
+	_git.gitPull(GIT_PWSH_PATH)
 
+	ITEMS_PATH = _path.combineFolderPathWithRelativePath(APP_ROOT_PATH, static_value.ITEMS)
+	itemJson = _file.getJsonFileByAbsolutePath(ITEMS_PATH)
+
+	with ThreadPoolExecutor(max_workers=len(FLAGS), thread_name_prefix="process") as pool:
+		tasks = {flag: pool.submit(process, flag, itemJson) for flag in FLAGS}
+		pass
+
+	failures = {}
+	for flag in FLAGS:
+		exc = tasks[flag].exception()
+		if exc is not None:
+			failures[flag] = exc
+			pass
+		pass
+
+	if failures:
+		for flag in failures:
+			debugPrint(f"{flag} failed --> {failures[flag]!r}")
+			pass
+		raise SystemExit(1)
+	else:
+		_git.gitRefresh(GIT_PWSH_PATH, message=f"{_date.get_Date()} update")
+		pass
+
+	debugPrint("end")
+	pass

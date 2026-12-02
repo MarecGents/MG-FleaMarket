@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import sys
 from os import path
 import subprocess
 import requests
@@ -46,8 +47,11 @@ class HttpControl:
 
 	@staticmethod
 	def getBaseInfoFromTarkovAPI_V2(path, headers):
-		resp = requests.get(path, headers=headers)
+		resp = requests.get(path, headers=headers, timeout=(10, 60))
 		resp.encoding = 'utf-8'
+		if resp.status_code != 200:
+			resp.close()
+			raise RuntimeError(f"HTTP {resp.status_code} from {path}")
 		content = resp.json()
 		resp.close()
 		return content
@@ -66,6 +70,15 @@ class PathControl:
 			return path.dirname(PathControl.getNowFilePath(_file_))
 		else:
 			return _file_
+
+	@staticmethod
+	def getAppRootPath():
+		# PyInstaller onefile: __file__ 指向临时解压目录，必须以 exe 所在目录为锚点
+		if getattr(sys, "frozen", False):
+			return path.dirname(sys.executable)
+		# 源码运行: 本文件位于 <root>/src/method.py，上两级即 <root>
+		return path.dirname(path.dirname(path.abspath(__file__)))
+
 	@staticmethod
 	def getPathByFilePathOrFolderPath(_file_):
 		if path.isfile(_file_):
